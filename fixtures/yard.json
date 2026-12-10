@@ -1,0 +1,83 @@
+{
+  "stations": [
+    {
+      "code": "QP",
+      "name": "青浦变",
+      "region": "沪西",
+      "common_addr": 11,
+      "link_phase": "传输中",
+      "k_max": 12,
+      "w_max": 8,
+      "bays": [
+        {
+          "code": "QB1",
+          "name": "110kV I母",
+          "voltage_kv": 110,
+          "points": [
+            {"ioa": 1001, "name": "I母Ua", "kind": "yc", "unit": "kV", "low": 99, "high": 126},
+            {"ioa": 1002, "name": "I母Ub", "kind": "yc", "unit": "kV", "low": 99, "high": 126},
+            {"ioa": 1003, "name": "I母Uc", "kind": "yc", "unit": "kV", "low": 99, "high": 126},
+            {"ioa": 1004, "name": "I母频率", "kind": "yc", "unit": "Hz", "low": 49.8, "high": 50.2},
+            {"ioa": 1011, "name": "I母接地刀", "kind": "yx", "unit": "", "low": null, "high": null}
+          ]
+        },
+        {
+          "code": "QB2",
+          "name": "1号主变",
+          "voltage_kv": 110,
+          "points": [
+            {"ioa": 2001, "name": "主变有功", "kind": "yc", "unit": "MW", "low": -20, "high": 80},
+            {"ioa": 2002, "name": "主变无功", "kind": "yc", "unit": "Mvar", "low": -40, "high": 40},
+            {"ioa": 2003, "name": "主变电流", "kind": "yc", "unit": "A", "low": 0, "high": 800},
+            {"ioa": 2004, "name": "主变油温", "kind": "yc", "unit": "℃", "low": -10, "high": 85},
+            {"ioa": 2011, "name": "高压侧断路器", "kind": "yx2", "unit": "", "low": null, "high": null}
+          ]
+        },
+        {
+          "code": "QB3",
+          "name": "10kV 馈线",
+          "voltage_kv": 10,
+          "points": [
+            {"ioa": 3001, "name": "馈线电流", "kind": "yc", "unit": "A", "low": 0, "high": 200},
+            {"ioa": 3002, "name": "馈线有功", "kind": "yc", "unit": "MW", "low": 0, "high": 8},
+            {"ioa": 3011, "name": "馈线断路器", "kind": "yx", "unit": "", "low": null, "high": null},
+            {"ioa": 3012, "name": "馈线断路器遥控", "kind": "yk", "unit": "", "low": null, "high": null}
+          ]
+        }
+      ]
+    },
+    {
+      "code": "ZJ",
+      "name": "张江变",
+      "region": "浦东",
+      "common_addr": 12,
+      "link_phase": "停传",
+      "k_max": 12,
+      "w_max": 8,
+      "bays": [
+        {
+          "code": "ZB1",
+          "name": "220kV II母",
+          "voltage_kv": 220,
+          "points": [
+            {"ioa": 11001, "name": "II母Ua", "kind": "yc", "unit": "kV", "low": 198, "high": 242},
+            {"ioa": 11002, "name": "II母Ub", "kind": "yc", "unit": "kV", "low": 198, "high": 242},
+            {"ioa": 11003, "name": "II母Uc", "kind": "yc", "unit": "kV", "low": 198, "high": 242},
+            {"ioa": 11004, "name": "II母频率", "kind": "yc", "unit": "Hz", "low": 49.8, "high": 50.2}
+          ]
+        },
+        {
+          "code": "ZB2",
+          "name": "2号主变",
+          "voltage_kv": 220,
+          "points": [
+            {"ioa": 12001, "name": "2号主变有功", "kind": "yc", "unit": "MW", "low": -30, "high": 120},
+            {"ioa": 12002, "name": "2号主变无功", "kind": "yc", "unit": "Mvar", "low": -60, "high": 60},
+            {"ioa": 12003, "name": "2号主变电流", "kind": "yc", "unit": "A", "low": 0, "high": 1200},
+            {"ioa": 12011, "name": "2号主变高压断路器", "kind": "yx", "unit": "", "low": null, "high": null}
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "badge": "grid01",
+    "display": "值班员甲",
+    "pin": "grid01",
+    "shift_name": "夜班",
+    "bay_scope": "青浦变"
+  },
+  {
+    "badge": "grid02",
+    "display": "值班员乙",
+    "pin": "grid02",
+    "shift_name": "白班",
+    "bay_scope": "张江变"
+  }
+]

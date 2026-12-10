@@ -1,0 +1,14 @@
+services:
+  pulsegrid:
+    build: .
+    ports:
+      - "15113:15111"
+    environment:
+      PULSEGRID_DB: /data/pulsegrid.sqlite
+      PULSEGRID_HMAC_PATH: /data/hmac.secret
+      PULSEGRID_FIXTURES: /app/fixtures
+      PYTHONPATH: /app/backend
+    volumes:
+      - pulsegrid_data:/data
+volumes:
+  pulsegrid_data:
