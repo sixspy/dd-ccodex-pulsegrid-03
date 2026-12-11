@@ -102,7 +102,7 @@ textarea { min-height: 140px; resize: vertical; width: 100%; }
   border-bottom: 1px solid var(--line);
 }
 .center { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.dock { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(240px, 0.8fr); border-top: 1px solid var(--line); }
+.dock { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.15fr) minmax(220px, 0.75fr); border-top: 1px solid var(--line); }
 .tree-station, .tree-bay, .tree-point { padding: 6px 12px; cursor: pointer; }
 .tree-station { color: var(--amber); }
 .tree-bay { padding-left: 22px; }
@@ -117,6 +117,12 @@ th { color: var(--muted); font-weight: 500; position: sticky; top: 36px; backgro
 .bad { color: var(--danger); }
 .ok { color: var(--ok); }
 .linkish { color: var(--amber); }
+/* COT 错绑无状态拒收：与隔离（bad）区分开，明确“未接纳、待重发”，杜绝隔离廊假绿。 */
+.rejected { color: #ff9d5c; font-weight: 600; }
+.pill-reject { color: #ff9d5c; border-color: #7a4d33; }
+.reject-row { cursor: pointer; }
+.reject-row:hover { background: rgba(255, 157, 92, 0.1); }
+.reject-note { padding: 8px 12px; font-size: 12px; line-height: 1.5; }
 .error { color: var(--danger); min-height: 1.2em; }
 .decode { padding: 12px; display: grid; gap: 8px; }
 .frame {

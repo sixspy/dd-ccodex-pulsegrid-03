@@ -1,6 +1,7 @@
+.git
+.venv
 .pytest_cache
 __pycache__
 *.pyc
-.git
-.venv
-node_modules
+data
+*.sqlite*

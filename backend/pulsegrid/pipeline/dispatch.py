@@ -1,8 +1,15 @@
-"""分阶段管道：入箱 → 校验 → 遥测册或隔离廊。链路帧只拨计数。"""
+"""分阶段管道：入箱 → 校验 → 遥测册或隔离廊。链路帧只拨计数。
+
+pulsegrid-03 口径（甲路径，全程唯一口径，不得翻悔）：
+    COT 传送原因与消息类/信息对象地址错绑的报文，**无状态拒收**——
+    即刻裁决为 rejected，遥测册零增、隔离廊零增、不保留坏帧载荷，
+    仅向拒译册写一条摘要，须由远动端重发合规帧。
+    拒收发生在链路窗口接入之前，不推进任何序列号，坏帧重放结论一致。
+"""
 
 from __future__ import annotations
 
-from pulsegrid.asdu.cot_book import cot_fits
+from pulsegrid.asdu.cot_binding import check_cot_binding
 from pulsegrid.asdu.decode import AsduView, decode_asdu
 from pulsegrid.asdu.measurand import ENGINEERING_TYPES
 from pulsegrid.asdu.type_catalog import TypeCatalog
@@ -13,6 +20,9 @@ from pulsegrid.pipeline.reasons import explain
 from pulsegrid.pipeline.verdict import FrameVerdict
 from pulsegrid.store.sqlite_store import SqliteStore
 from pulsegrid.yard.catalog import Point, YardBook, kind_accepts
+
+# pulsegrid-03 唯一口径：COT 错绑一律无状态拒收（甲路径）。该常量即口径锚点，全程不得翻悔。
+REJECT_POLICY = "STATELESS_REJECT"
 
 
 def _blend_limit(point: Point, type_id: int, numeric: float | None, quality: str) -> str:
@@ -47,9 +57,20 @@ class Dispatcher:
         with self.store.transaction():
             slots = self._load_slots()
             verdicts = self._walk(slices, slots, badge, note)
-            inbox_id = self.store.insert_inbox(batch_no, hex_body.strip(), note, len(verdicts), badge)
+            cot_rejected = [v for v in verdicts if v.disposition == "rejected"]
+            if cot_rejected:
+                # 甲路径：含 COT 错绑拒收帧的批次，入箱即剥离整包字节，坏帧载荷一律不留库；
+                # 只在备注里留可核定的摘要，明细见 reject_journal_lane。
+                codes = "、".join(sorted({v.reason_code for v in cot_rejected}))
+                stored_hex = ""
+                stored_note = f"{note} | 入箱已剥离：{len(cot_rejected)}帧COT错绑无状态拒收[{codes}]".strip(" |")
+            else:
+                stored_hex = hex_body.strip()
+                stored_note = note
+            inbox_id = self.store.insert_inbox(batch_no, stored_hex, stored_note, len(verdicts), badge)
             ledger_rows = 0
             quarantine_rows = 0
+            rejected_rows = 0
             for item in verdicts:
                 if item.disposition == "ledger":
                     for obj in item.objects:
@@ -88,6 +109,23 @@ class Dispatcher:
                         }
                     )
                     quarantine_rows += 1
+                elif item.disposition == "rejected":
+                    # 甲路径：只落拒译摘要，绝不写坏帧载荷（hex_slice 不入任何表）。
+                    self.store.insert_reject_journal(
+                        {
+                            "inbox_id": inbox_id,
+                            "batch_no": batch_no,
+                            "frame_index": item.index,
+                            "reason_code": item.reason_code,
+                            "reason_text": item.reason_text,
+                            "type_id": item.type_id,
+                            "cot": item.cot,
+                            "common_addr": item.common_addr,
+                            "ioa": item.ioa,
+                            "policy": REJECT_POLICY,
+                        }
+                    )
+                    rejected_rows += 1
             for slot in slots.values():
                 if slot.dirty:
                     self.store.save_link(slot.to_row())
@@ -97,6 +135,7 @@ class Dispatcher:
             "frame_count": len(verdicts),
             "ledger_rows": ledger_rows,
             "quarantine_rows": quarantine_rows,
+            "rejected_rows": rejected_rows,
             "frames": [item.to_dict() for item in verdicts],
         }
 
@@ -135,28 +174,30 @@ class Dispatcher:
         verdicts: list[FrameVerdict] = []
         for index, piece in enumerate(slices):
             hx = piece.raw.hex()
-            if piece.garbage:
-                verdicts.append(self._bad(index, hx, "BAD", "APCI_START", "出现无法对齐的字节"))
-                continue
-            if piece.broken:
-                detail = "声明长度超出剩余缓冲" if piece.declared is not None else "长度字节缺失"
-                verdicts.append(self._bad(index, hx, "BAD", "APCI_LEN", detail))
-                continue
-            apci = parse_apci(piece.raw)
-            if apci.error:
-                verdicts.append(self._bad(index, hx, "BAD", apci.error, ""))
-                continue
-            if apci.kind == "U":
-                verdicts.append(self._on_u(index, hx, apci, slots, hinted, focus))
-                continue
-            if apci.kind == "S":
-                verdicts.append(self._on_s(index, hx, apci, slots, hinted, focus))
-                continue
-            verdict, focus_ca = self._on_i(index, hx, apci, slots, badge)
-            if focus_ca is not None:
-                focus = focus_ca
+            try:
+                verdict, focus = self._walk_one(index, piece, hx, slots, badge, hinted, focus)
+            except Exception as exc:  # 畸形字节流集中轰炸时，单帧异常只隔离本帧，进程不崩。
+                verdict = self._bad(index, hx, "BAD", "FRAME_FAULT", f"译码异常:{type(exc).__name__}")
             verdicts.append(verdict)
         return verdicts
+
+    def _walk_one(self, index, piece, hx, slots, badge, hinted, focus):
+        if piece.garbage:
+            return self._bad(index, hx, "BAD", "APCI_START", "出现无法对齐的字节"), focus
+        if piece.broken:
+            detail = "声明长度超出剩余缓冲" if piece.declared is not None else "长度字节缺失"
+            return self._bad(index, hx, "BAD", "APCI_LEN", detail), focus
+        apci = parse_apci(piece.raw)
+        if apci.error:
+            return self._bad(index, hx, "BAD", apci.error, ""), focus
+        if apci.kind == "U":
+            return self._on_u(index, hx, apci, slots, hinted, focus), focus
+        if apci.kind == "S":
+            return self._on_s(index, hx, apci, slots, hinted, focus), focus
+        verdict, focus_ca = self._on_i(index, hx, apci, slots, badge)
+        if focus_ca is not None:
+            focus = focus_ca
+        return verdict, focus
 
     def _pick_ca(self, hinted: int | None, focus: int | None) -> int:
         if hinted is not None:
@@ -189,8 +230,11 @@ class Dispatcher:
         view = decode_asdu(apci.asdu, self.catalog)
         if view.error_code:
             return self._from_view(index, hx, view, "quarantine", view.error_code, view.error_text, apci.ns, apci.nr), view.common_addr or None
-        if not cot_fits(view.direction, view.cot):
-            return self._from_view(index, hx, view, "quarantine", "COT_MISMATCH", "", apci.ns, apci.nr), view.common_addr
+        # COT 绑定校验在链路窗口接入之前完成：拒收不推进序列号、不触碰任何正式册。
+        spec = self.catalog.get(view.type_id)
+        binding = check_cot_binding(spec, view.cot, view.objects)
+        if not binding.ok:
+            return self._reject_cot(index, view, binding, apci.ns, apci.nr), view.common_addr
         shaped, clash = self._shape_objects(view)
         if clash is not None:
             code, detail, ioa, bay = clash
@@ -262,6 +306,28 @@ class Dispatcher:
             ns=ns,
             nr=nr,
             hex_slice=hx,
+        )
+
+    def _reject_cot(self, index, view: AsduView, binding, ns, nr) -> FrameVerdict:
+        """甲路径：COT 错绑无状态拒收。不携带坏帧载荷，仅给即时译码留展示用切片。"""
+        reason = explain(binding.code, binding.detail)
+        ioa = view.objects[0].ioa if view.objects else None
+        return FrameVerdict(
+            index=index,
+            kind="I",
+            disposition="rejected",
+            summary=reason,
+            reason_code=binding.code,
+            reason_text=reason,
+            type_id=view.type_id,
+            type_name=view.type_name,
+            cot=view.cot,
+            cot_name=view.cot_name,
+            common_addr=view.common_addr,
+            ioa=ioa,
+            ns=ns,
+            nr=nr,
+            policy=REJECT_POLICY,
         )
 
     def _from_view(self, index, hx, view: AsduView, disposition, code, detail, ns, nr) -> FrameVerdict:

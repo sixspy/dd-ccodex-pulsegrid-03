@@ -24,6 +24,8 @@ class FrameVerdict:
     hex_slice: str = ""
     bay_code: str = ""
     objects: list[dict] = field(default_factory=list)
+    # 仅 disposition == "rejected" 时填写，标明 COT 错绑的处置口径（甲路径 STATELESS_REJECT）。
+    policy: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -44,4 +46,5 @@ class FrameVerdict:
             "hex_slice": self.hex_slice,
             "bay_code": self.bay_code,
             "objects": self.objects,
+            "policy": self.policy,
         }

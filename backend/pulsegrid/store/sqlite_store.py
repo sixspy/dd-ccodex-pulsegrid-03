@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +61,21 @@ CREATE TABLE IF NOT EXISTS quarantine_lane (
     recorded_at TEXT NOT NULL,
     FOREIGN KEY (inbox_id) REFERENCES apdu_inbox(id)
 );
+CREATE TABLE IF NOT EXISTS reject_journal_lane (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inbox_id INTEGER NOT NULL,
+    batch_no TEXT NOT NULL,
+    frame_index INTEGER NOT NULL,
+    reason_code TEXT NOT NULL,
+    reason_text TEXT NOT NULL,
+    type_id INTEGER,
+    cot INTEGER,
+    common_addr INTEGER,
+    ioa INTEGER,
+    policy TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    FOREIGN KEY (inbox_id) REFERENCES apdu_inbox(id)
+);
 CREATE TABLE IF NOT EXISTS link_counters (
     common_addr INTEGER PRIMARY KEY,
     peer_name TEXT NOT NULL,
@@ -91,6 +107,7 @@ CREATE TABLE IF NOT EXISTS type_catalog (
 CREATE INDEX IF NOT EXISTS idx_inbox_batch ON apdu_inbox(batch_no);
 CREATE INDEX IF NOT EXISTS idx_tel_bay ON telemetry_ledger(bay_code, common_addr);
 CREATE INDEX IF NOT EXISTS idx_quar_reason ON quarantine_lane(reason_code);
+CREATE INDEX IF NOT EXISTS idx_reject_reason ON reject_journal_lane(reason_code);
 """
 
 
@@ -102,12 +119,18 @@ class SqliteStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self._conn: sqlite3.Connection | None = None
+        # 单连接跨线程共享：写事务串行化，避免并发 ingest 时 lastrowid 串号与写锁互踩。
+        self._tx_lock = threading.RLock()
 
     def connect(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, check_same_thread=False)
+        conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        # 错绑报文集中轰炸/双通道并发时，WAL 允许读写并发，busy_timeout 避免瞬时写锁直接报错。
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA synchronous = NORMAL")
         self._conn = conn
 
     def close(self) -> None:
@@ -131,6 +154,7 @@ class SqliteStore:
             "apdu_inbox",
             "telemetry_ledger",
             "quarantine_lane",
+            "reject_journal_lane",
             "link_counters",
             "type_catalog",
         }
@@ -234,6 +258,14 @@ class SqliteStore:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_reject_journal(self, limit: int = 200) -> list[dict]:
+        # 甲路径拒译册：只有摘要字段，没有坏帧载荷列。
+        rows = self.conn.execute(
+            "SELECT * FROM reject_journal_lane ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def insert_inbox(self, batch_no: str, hex_body: str, note: str, frame_count: int, badge: str) -> int:
         cur = self.conn.execute(
             """
@@ -294,6 +326,30 @@ class SqliteStore:
             ),
         )
 
+    def insert_reject_journal(self, row: dict) -> None:
+        # 甲路径：拒译册刻意不设载荷列，坏帧字节不落库，只留可核定的摘要。
+        self.conn.execute(
+            """
+            INSERT INTO reject_journal_lane (
+                inbox_id, batch_no, frame_index, reason_code, reason_text,
+                type_id, cot, common_addr, ioa, policy, recorded_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                row["inbox_id"],
+                row["batch_no"],
+                row["frame_index"],
+                row["reason_code"],
+                row["reason_text"],
+                row.get("type_id"),
+                row.get("cot"),
+                row.get("common_addr"),
+                row.get("ioa"),
+                row["policy"],
+                utc_stamp(),
+            ),
+        )
+
     def save_link(self, row: dict) -> None:
         self.conn.execute(
             """
@@ -341,9 +397,11 @@ class SqliteStore:
 
     @contextmanager
     def transaction(self):
-        try:
-            yield
-            self.conn.commit()
-        except Exception:
-            self.conn.rollback()
-            raise
+        # 整批入册（inbox + 遥测/隔离/拒译 + 链路计数）在同一把锁内原子提交。
+        with self._tx_lock:
+            try:
+                yield
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise

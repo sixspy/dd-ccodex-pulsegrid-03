@@ -18,6 +18,7 @@ createApp({
     const inbox = ref([]);
     const telemetry = ref([]);
     const quarantine = ref([]);
+    const rejectJournal = ref([]);
     const links = ref([]);
     const frames = ref([]);
     const batchNo = ref("");
@@ -74,17 +75,19 @@ createApp({
     }
 
     async function refresh() {
-      const [yard, box, tel, quar, board] = await Promise.all([
+      const [yard, box, tel, quar, rej, board] = await Promise.all([
         api("/api/stream/yard"),
         api("/api/stream/inbox"),
         api("/api/ledger/telemetry"),
         api("/api/ledger/quarantine"),
+        api("/api/ledger/reject-journal"),
         api("/api/ledger/link-board"),
       ]);
       stations.value = yard.stations || [];
       inbox.value = box.rows || [];
       telemetry.value = tel.rows || [];
       quarantine.value = quar.rows || [];
+      rejectJournal.value = rej.rows || [];
       links.value = board.rows || [];
     }
 
@@ -180,6 +183,23 @@ createApp({
       }];
     }
 
+    function showReject(row) {
+      // 拒译册只有摘要，没有坏帧载荷可回显——这正是甲路径“不保留坏帧载荷”的可见证据。
+      frames.value = [{
+        index: row.frame_index,
+        kind: "I",
+        disposition: "rejected",
+        summary: row.reason_text,
+        reason_code: row.reason_code,
+        reason_text: row.reason_text,
+        type_name: row.type_name || "",
+        ioa: row.ioa,
+        hex_slice: "",
+        objects: [],
+        policy: row.policy || "STATELESS_REJECT",
+      }];
+    }
+
     onMounted(async () => {
       tick();
       timer = setInterval(tick, 1000);
@@ -194,10 +214,10 @@ createApp({
     onBeforeUnmount(() => clearInterval(timer));
 
     return {
-      badge, pin, me, stations, inbox, telemetry, quarantine, links, frames,
+      badge, pin, me, stations, inbox, telemetry, quarantine, rejectJournal, links, frames,
       batchNo, hexBody, note, selected, clock, error, busy, signedIn,
       visibleTelemetry, visibleQuarantine, linkHint, selectedBay,
-      enter, logout, chooseBay, fillSample, preview, ingest, showRow,
+      enter, logout, chooseBay, fillSample, preview, ingest, showRow, showReject,
     };
   },
   template: `
@@ -220,6 +240,7 @@ createApp({
         <div class="pills">
           <span class="pill">遥测 {{ telemetry.length }}</span>
           <span class="pill">隔离 {{ quarantine.length }}</span>
+          <span class="pill pill-reject">拒译 {{ rejectJournal.length }}</span>
           <span class="pill">链路 {{ links.length }}</span>
         </div>
         <button @click="logout">交班</button>
@@ -259,12 +280,13 @@ createApp({
           <div class="decode">
             <div v-if="!frames.length" class="empty">预览或入册后，帧裁决显示在这里。</div>
             <article v-for="frame in frames" :key="frame.index" class="frame">
-              <div :class="frame.disposition === 'quarantine' ? 'bad' : (frame.disposition === 'link' ? 'linkish' : 'ok')">
-                #{{ frame.index }} {{ frame.kind }} · {{ frame.disposition === 'ledger' ? '入册' : (frame.disposition === 'link' ? '链路' : '隔离') }}
+              <div :class="frame.disposition === 'quarantine' ? 'bad' : (frame.disposition === 'rejected' ? 'rejected' : (frame.disposition === 'link' ? 'linkish' : 'ok'))">
+                #{{ frame.index }} {{ frame.kind }} · {{ frame.disposition === 'ledger' ? '入册' : (frame.disposition === 'link' ? '链路' : (frame.disposition === 'rejected' ? '拒收·待重发' : '隔离')) }}
               </div>
               <div>{{ frame.summary }}</div>
-              <div class="muted" v-if="frame.type_name">{{ frame.type_name }} · {{ frame.cot_name }} · IOA {{ frame.ioa }}</div>
-              <div class="bad" v-if="frame.reason_text">{{ frame.reason_text }}</div>
+              <div class="muted" v-if="frame.type_name">{{ frame.type_name }}<span v-if="frame.cot_name"> · {{ frame.cot_name }}</span><span v-if="frame.ioa !== null && frame.ioa !== undefined"> · IOA {{ frame.ioa }}</span></div>
+              <div class="rejected" v-if="frame.disposition === 'rejected'">无状态拒收（{{ frame.policy || 'STATELESS_REJECT' }}）：遥测册零增，坏帧载荷不留存，请远动端重发合规帧。</div>
+              <div class="bad" v-if="frame.reason_text && frame.disposition !== 'rejected'">{{ frame.reason_text }}</div>
               <div class="hex" v-if="frame.hex_slice">{{ frame.hex_slice }}</div>
             </article>
           </div>
@@ -300,6 +322,21 @@ createApp({
             </tbody>
           </table>
           <div v-if="!visibleQuarantine.length" class="empty">隔离廊是空的。</div>
+        </div>
+        <div class="dock-col">
+          <h2>拒译册 · COT错绑无状态拒收</h2>
+          <table>
+            <thead><tr><th>批次</th><th>原因</th><th>摘要</th></tr></thead>
+            <tbody>
+              <tr v-for="row in rejectJournal" :key="row.id" class="reject-row" @click="showReject(row)">
+                <td>{{ row.batch_no }}#{{ row.frame_index }}</td>
+                <td class="rejected">{{ row.reason_code }}</td>
+                <td>{{ row.reason_text }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="!rejectJournal.length" class="empty">暂无拒译摘要。</div>
+          <div class="muted reject-note">仅记摘要、不留坏帧载荷；须远动端重发合规帧，原帧不进隔离廊、不入遥测册。</div>
         </div>
         <div class="dock-col">
           <h2>链路窗</h2>
